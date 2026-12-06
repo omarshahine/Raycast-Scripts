@@ -26,12 +26,15 @@ code="${code%"${code##*[![:space:]]}"}"
 
 # Encode UTF-8 bytes with Bash builtins, without requiring developer tools.
 encode_component() {
-    local LC_ALL=C value="$1" encoded="" char i
+    local LC_ALL=C value="$1" encoded="" char byte i
     for ((i = 0; i < ${#value}; i++)); do
         char=${value:i:1}
         case "$char" in
             [a-zA-Z0-9.~_-]) encoded+="$char" ;;
-            *) printf -v encoded '%s%%%02X' "$encoded" "'$char" ;;
+            *)
+                printf -v byte '%d' "'$char"
+                printf -v encoded '%s%%%02X' "$encoded" "$((byte & 255))"
+                ;;
         esac
     done
     printf '%s' "$encoded"

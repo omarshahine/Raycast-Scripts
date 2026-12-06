@@ -26,7 +26,7 @@ class ScriptsTest(unittest.TestCase):
         path.chmod(0o755)
 
     def run_script(self, path, *args):
-        return subprocess.run(["bash", str(ROOT / path), *args], env=self.env,
+        return subprocess.run(["/bin/bash", str(ROOT / path), *args], env=self.env,
                               capture_output=True, text=True)
 
     def clipboard(self, text, read_status=0, write_status=0):
