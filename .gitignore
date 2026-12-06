@@ -93,3 +93,4 @@ paste-as-plain-text/.DS_Store
 
 # Clawpatch local review state
 .clawpatch/
+__pycache__/

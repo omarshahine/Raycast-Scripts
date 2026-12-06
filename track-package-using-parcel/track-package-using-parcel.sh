@@ -24,5 +24,7 @@ code="${code#"${code%%[![:space:]]*}"}"
 # remove trailing whitespace characters
 code="${code%"${code##*[![:space:]]}"}"   
 
-open "parcel://automaticwithlabel/$2/?$code"
+# Encode payloads independently so reserved characters cannot change the URL.
+url=$(python3 -c 'import sys; from urllib.parse import quote; print("parcel://automaticwithlabel/" + quote(sys.argv[1], safe="") + "/?" + quote(sys.argv[2], safe=""))' "$2" "$code") || exit 1
+open "$url"
 
