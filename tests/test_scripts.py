@@ -37,6 +37,7 @@ class ScriptsTest(unittest.TestCase):
         self.mock("pbcopy", f'cat > "$TEST_OUTPUT"; exit {write_status}')
 
     def test_parcel_encodes_segments(self):
+        self.mock("python3", "exit 127")
         self.mock("open", 'printf "%s" "$1" > "$TEST_OUTPUT"')
         code = "demo/+=? &%"
         label = "Demo / box?#% café"
@@ -51,7 +52,7 @@ class ScriptsTest(unittest.TestCase):
         self.env["TEST_URL"] = url
         self.mock("curl", '''
 if [[ "$*" == *url_effective* && "$*" == *--location* && "$*" == *--output* ]]; then
-    printf '%s' "$TEST_URL"
+    printf '200\n%s' "$TEST_URL"
 else
     printf 'Location: https://example.invalid/intermediate\r\n'
 fi''')
@@ -69,14 +70,31 @@ fi''')
         self.assertFalse(self.output.exists())
 
     def test_expand_real_redirect_chain_and_direct_url(self):
+        requests = []
+
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
+            def respond(self, body=False):
+                requests.append((self.command, self.path, self.headers.get("Range")))
                 redirects = {"/start": "/middle", "/middle": "/final?x=1&y=2"}
-                self.send_response(302 if self.path in redirects else 200)
+                status = 302 if self.path in redirects else 200
+                if self.path in {"/404", "/500"}:
+                    status = int(self.path[1:])
+                if self.command == "HEAD" and self.path in {"/no-head", "/large"}:
+                    status = 405
+                self.send_response(status)
                 if self.path in redirects:
                     self.send_header("Location", redirects[self.path])
+                if self.path == "/large" and body:
+                    self.send_header("Content-Length", "2097152")
                 self.end_headers()
-                self.wfile.write(b"Response body must not enter the clipboard")
+                if body and self.path != "/large":
+                    self.wfile.write(b"x")
+
+            def do_GET(self):
+                self.respond(body=True)
+
+            def do_HEAD(self):
+                self.respond()
 
             def log_message(self, *args):
                 pass
@@ -87,12 +105,24 @@ fi''')
         try:
             self.mock("pbcopy", 'cat > "$TEST_OUTPUT"')
             base = f"http://127.0.0.1:{server.server_port}"
-            for start, final in [("/start", "/final?x=1&y=2"), ("/direct", "/direct")]:
+            for start, final in [("/start", "/final?x=1&y=2"), ("/direct", "/direct"),
+                                 ("/direct?filter=[1-3]", "/direct?filter=[1-3]")]:
                 with self.subTest(start=start):
                     result = self.run_script("expand-url/expand-url.sh", base + start)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, base + final + "\n")
                     self.assertEqual(self.output.read_text(), base + final + "\n")
+            self.assertTrue(all(method == "HEAD" for method, _, _ in requests))
+            result = self.run_script("expand-url/expand-url.sh", base + "/no-head")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, base + "/no-head\n")
+            self.assertEqual(requests[-1], ("GET", "/no-head", "bytes=0-0"))
+            for path in ["/404", "/500", "/large"]:
+                with self.subTest(path=path):
+                    self.output.write_text("Original clipboard")
+                    result = self.run_script("expand-url/expand-url.sh", base + path)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(self.output.read_text(), "Original clipboard")
         finally:
             server.shutdown()
             thread.join()

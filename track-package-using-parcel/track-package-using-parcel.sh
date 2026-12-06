@@ -24,7 +24,18 @@ code="${code#"${code%%[![:space:]]*}"}"
 # remove trailing whitespace characters
 code="${code%"${code##*[![:space:]]}"}"   
 
-# Encode payloads independently so reserved characters cannot change the URL.
-url=$(python3 -c 'import sys; from urllib.parse import quote; print("parcel://automaticwithlabel/" + quote(sys.argv[1], safe="") + "/?" + quote(sys.argv[2], safe=""))' "$2" "$code") || exit 1
-open "$url"
+# Encode UTF-8 bytes with Bash builtins, without requiring developer tools.
+encode_component() {
+    local LC_ALL=C value="$1" encoded="" char i
+    for ((i = 0; i < ${#value}; i++)); do
+        char=${value:i:1}
+        case "$char" in
+            [a-zA-Z0-9.~_-]) encoded+="$char" ;;
+            *) printf -v encoded '%s%%%02X' "$encoded" "'$char" ;;
+        esac
+    done
+    printf '%s' "$encoded"
+}
+
+open "parcel://automaticwithlabel/$(encode_component "$2")/?$(encode_component "$code")"
 
