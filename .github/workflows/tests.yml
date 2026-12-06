@@ -1,0 +1,14 @@
+name: Script tests
+on: [push, pull_request]
+jobs:
+  scripts:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell syntax
+        run: |
+          for script in clipboard-flatten.sh expand-url/*.sh finder-selection/*.sh track-package-using-parcel/*.sh trimmy/*.sh; do
+            bash -n "$script"
+          done
+      - name: Run regression tests
+        run: python3 -m unittest discover -s tests -v

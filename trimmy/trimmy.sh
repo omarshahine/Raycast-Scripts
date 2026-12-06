@@ -57,7 +57,15 @@ if mode not in {"deindent", "single", "both", "unwrap"}:
     mode = "unwrap"
 
 # Read clipboard directly (avoids stdin conflicts with heredoc scripts)
-text = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+def clipboard_command(args, **kwargs):
+    try:
+        return subprocess.run(args, check=True, **kwargs)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"Clipboard operation failed ({args[0]}): {error}", file=sys.stderr)
+        sys.exit(1)
+
+
+text = clipboard_command(["pbpaste"], capture_output=True, text=True).stdout
 
 # Normalize line endings (Windows/macOS -> Unix)
 text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -160,9 +168,12 @@ def unwrap_lines(s: str) -> str:
             out.append(cur)
 
     # Final whitespace cleanup
-    result = "\n".join(out)
-    result = re.sub(r"[ \t]+", " ", result)
-    result = re.sub(r" *\n *", "\n", result)
+    cleaned = []
+    for line in out:
+        # Preserve the relative indentation left by deindent for list/header lines.
+        indent = re.match(r"^[ \t]*", line).group(0) if is_list_or_header(line) else ""
+        cleaned.append(indent + re.sub(r"[ \t]+", " ", line.lstrip(" \t")).rstrip())
+    result = "\n".join(cleaned)
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result.strip("\n")
 
@@ -178,5 +189,5 @@ else:  # deindent
     result = deindent(text)
 
 # Write cleaned text back to clipboard
-subprocess.run(["pbcopy"], input=result, text=True)
+clipboard_command(["pbcopy"], input=result, text=True)
 PY
