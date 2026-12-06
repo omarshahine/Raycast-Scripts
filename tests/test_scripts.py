@@ -52,7 +52,7 @@ class ScriptsTest(unittest.TestCase):
         self.env["TEST_URL"] = url
         self.mock("curl", '''
 if [[ "$*" == *url_effective* && "$*" == *--location* && "$*" == *--output* ]]; then
-    printf '200\n%s' "$TEST_URL"
+    printf '200\n1\n%s' "$TEST_URL"
 else
     printf 'Location: https://example.invalid/intermediate\r\n'
 fi''')
@@ -76,6 +76,8 @@ fi''')
             def respond(self, body=False):
                 requests.append((self.command, self.path, self.headers.get("Range")))
                 redirects = {"/start": "/middle", "/middle": "/final?x=1&y=2"}
+                if self.command == "GET":
+                    redirects["/get-redirect"] = "/final?x=1&y=2"
                 status = 302 if self.path in redirects else 200
                 if self.path in {"/404", "/500"}:
                     status = int(self.path[1:])
@@ -87,8 +89,12 @@ fi''')
                 if self.path == "/large" and body:
                     self.send_header("Content-Length", "2097152")
                 self.end_headers()
-                if body and self.path != "/large":
-                    self.wfile.write(b"x")
+                if body:
+                    try:
+                        self.wfile.write(b"x" * (2097152 if self.path == "/large" else 1))
+                    except (BrokenPipeError, ConnectionResetError):
+                        # A size-limited client can close before accepting the body.
+                        pass
 
             def do_GET(self):
                 self.respond(body=True)
@@ -106,13 +112,16 @@ fi''')
             self.mock("pbcopy", 'cat > "$TEST_OUTPUT"')
             base = f"http://127.0.0.1:{server.server_port}"
             for start, final in [("/start", "/final?x=1&y=2"), ("/direct", "/direct"),
-                                 ("/direct?filter=[1-3]", "/direct?filter=[1-3]")]:
+                                 ("/direct?filter=[1-3]", "/direct?filter=[1-3]"),
+                                 ("/get-redirect", "/final?x=1&y=2")]:
                 with self.subTest(start=start):
                     result = self.run_script("expand-url/expand-url.sh", base + start)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, base + final + "\n")
                     self.assertEqual(self.output.read_text(), base + final + "\n")
-            self.assertTrue(all(method == "HEAD" for method, _, _ in requests))
+            # A HEAD redirect chain should never download the final body.
+            self.assertFalse(any(method == "GET" and path in {"/start", "/middle"}
+                                 for method, path, _ in requests))
             result = self.run_script("expand-url/expand-url.sh", base + "/no-head")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, base + "/no-head\n")
