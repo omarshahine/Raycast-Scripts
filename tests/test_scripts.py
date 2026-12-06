@@ -93,6 +93,8 @@ exit 63''')
         class Handler(BaseHTTPRequestHandler):
             def respond(self, body=False):
                 requests.append((self.command, self.path, self.headers.get("Range")))
+                if self.path == "/slow-headers":
+                    threading.Event().wait(6)
                 redirects = {"/start": "/middle", "/middle": "/final?x=1&y=2",
                              "/mixed": "/landing", "/large-short": "/large"}
                 if self.command == "GET":
@@ -113,6 +115,9 @@ exit 63''')
                 if self.path == "/large" and body:
                     self.send_header("Content-Length", "2097152")
                 self.end_headers()
+                if self.path == "/slow-body":
+                    self.wfile.flush()
+                    threading.Event().wait(6)
                 if body and self.path != "/empty":
                     try:
                         self.wfile.write(b"x" * (2097152 if self.path == "/large" else 1))
@@ -141,7 +146,8 @@ exit 63''')
                                  ("/mixed", "/final?x=1&y=2"),
                                  ("/head-denied", "/final?x=1&y=2"),
                                  ("/head-missing", "/final?x=1&y=2"), ("/empty", "/empty"),
-                                 ("/large", "/large"), ("/large-short", "/large")]:
+                                 ("/large", "/large"), ("/large-short", "/large"),
+                                 ("/slow-body", "/slow-body")]:
                 with self.subTest(start=start):
                     result = self.run_script("expand-url/expand-url.sh", base + start)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -153,7 +159,7 @@ exit 63''')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, base + "/no-head\n")
             self.assertEqual(requests[-1], ("GET", "/no-head", None))
-            for path in ["/404", "/500"]:
+            for path in ["/404", "/500", "/slow-headers"]:
                 with self.subTest(path=path):
                     self.output.write_text("Original clipboard")
                     result = self.run_script("expand-url/expand-url.sh", base + path)

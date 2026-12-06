@@ -19,8 +19,8 @@ response=$(curl --globoff --fail --location --max-time 5 --max-filesize 1048576 
 status=$?
 http_status=${response%%$'\n'*}
 url=${response#*$'\n'}
-# Size-limited 2xx bodies still establish the destination URL. Other failures do not.
-if [ "$status" -eq 63 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+# A final 2xx establishes the URL even if its body hits the size or time bound.
+if { [ "$status" -eq 63 ] || [ "$status" -eq 28 ]; } && [[ "$http_status" == 2[0-9][0-9] ]]; then
     status=0
 fi
 if [ "$status" -ne 0 ]; then
