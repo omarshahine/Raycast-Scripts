@@ -52,7 +52,7 @@ class ScriptsTest(unittest.TestCase):
         self.env["TEST_URL"] = url
         self.mock("curl", '''
 if [[ "$*" == *url_effective* && "$*" == *--location* && "$*" == *--output* ]]; then
-    printf '200\n1\n%s' "$TEST_URL"
+    printf '%s' "$TEST_URL"
 else
     printf 'Location: https://example.invalid/intermediate\r\n'
 fi''')
@@ -75,21 +75,27 @@ fi''')
         class Handler(BaseHTTPRequestHandler):
             def respond(self, body=False):
                 requests.append((self.command, self.path, self.headers.get("Range")))
-                redirects = {"/start": "/middle", "/middle": "/final?x=1&y=2"}
+                redirects = {"/start": "/middle", "/middle": "/final?x=1&y=2",
+                             "/mixed": "/landing"}
                 if self.command == "GET":
-                    redirects["/get-redirect"] = "/final?x=1&y=2"
+                    for path in ["/get-redirect", "/landing", "/head-denied", "/head-missing"]:
+                        redirects[path] = "/final?x=1&y=2"
                 status = 302 if self.path in redirects else 200
                 if self.path in {"/404", "/500"}:
                     status = int(self.path[1:])
                 if self.command == "HEAD" and self.path in {"/no-head", "/large"}:
                     status = 405
+                if self.command == "HEAD" and self.path in {"/head-denied", "/head-missing"}:
+                    status = 403 if self.path == "/head-denied" else 404
+                if self.path == "/empty" and self.headers.get("Range"):
+                    status = 416
                 self.send_response(status)
                 if self.path in redirects:
                     self.send_header("Location", redirects[self.path])
                 if self.path == "/large" and body:
                     self.send_header("Content-Length", "2097152")
                 self.end_headers()
-                if body:
+                if body and self.path != "/empty":
                     try:
                         self.wfile.write(b"x" * (2097152 if self.path == "/large" else 1))
                     except (BrokenPipeError, ConnectionResetError):
@@ -113,19 +119,21 @@ fi''')
             base = f"http://127.0.0.1:{server.server_port}"
             for start, final in [("/start", "/final?x=1&y=2"), ("/direct", "/direct"),
                                  ("/direct?filter=[1-3]", "/direct?filter=[1-3]"),
-                                 ("/get-redirect", "/final?x=1&y=2")]:
+                                 ("/get-redirect", "/final?x=1&y=2"),
+                                 ("/mixed", "/final?x=1&y=2"),
+                                 ("/head-denied", "/final?x=1&y=2"),
+                                 ("/head-missing", "/final?x=1&y=2"), ("/empty", "/empty")]:
                 with self.subTest(start=start):
                     result = self.run_script("expand-url/expand-url.sh", base + start)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, base + final + "\n")
                     self.assertEqual(self.output.read_text(), base + final + "\n")
-            # A HEAD redirect chain should never download the final body.
-            self.assertFalse(any(method == "GET" and path in {"/start", "/middle"}
-                                 for method, path, _ in requests))
+            self.assertTrue(all(method == "GET" and requested_range is None
+                                for method, _, requested_range in requests))
             result = self.run_script("expand-url/expand-url.sh", base + "/no-head")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, base + "/no-head\n")
-            self.assertEqual(requests[-1], ("GET", "/no-head", "bytes=0-0"))
+            self.assertEqual(requests[-1], ("GET", "/no-head", None))
             for path in ["/404", "/500", "/large"]:
                 with self.subTest(path=path):
                     self.output.write_text("Original clipboard")
