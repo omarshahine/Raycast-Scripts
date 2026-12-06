@@ -52,7 +52,7 @@ class ScriptsTest(unittest.TestCase):
         self.env["TEST_URL"] = url
         self.mock("curl", '''
 if [[ "$*" == *url_effective* && "$*" == *--location* && "$*" == *--output* ]]; then
-    printf '%s' "$TEST_URL"
+    printf '200\n%s' "$TEST_URL"
 else
     printf 'Location: https://example.invalid/intermediate\r\n'
 fi''')
@@ -69,6 +69,24 @@ fi''')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.output.exists())
 
+    def test_expand_size_limit_requires_successful_destination(self):
+        self.mock("pbcopy", 'cat > "$TEST_OUTPUT"')
+        self.mock("curl", '''
+[[ "$*" == *"--max-filesize 1048576"* ]] || exit 1
+printf '%s\n%s' "$TEST_HTTP_STATUS" 'https://example.invalid/large'
+exit 63''')
+        for status in ["200", "302", "500"]:
+            with self.subTest(status=status):
+                self.env["TEST_HTTP_STATUS"] = status
+                self.output.write_text("Original clipboard")
+                result = self.run_script("expand-url/expand-url.sh", "https://example.invalid/short")
+                if status == "200":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.output.read_text(), "https://example.invalid/large\n")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(self.output.read_text(), "Original clipboard")
+
     def test_expand_real_redirect_chain_and_direct_url(self):
         requests = []
 
@@ -76,7 +94,7 @@ fi''')
             def respond(self, body=False):
                 requests.append((self.command, self.path, self.headers.get("Range")))
                 redirects = {"/start": "/middle", "/middle": "/final?x=1&y=2",
-                             "/mixed": "/landing"}
+                             "/mixed": "/landing", "/large-short": "/large"}
                 if self.command == "GET":
                     for path in ["/get-redirect", "/landing", "/head-denied", "/head-missing"]:
                         redirects[path] = "/final?x=1&y=2"
@@ -122,7 +140,8 @@ fi''')
                                  ("/get-redirect", "/final?x=1&y=2"),
                                  ("/mixed", "/final?x=1&y=2"),
                                  ("/head-denied", "/final?x=1&y=2"),
-                                 ("/head-missing", "/final?x=1&y=2"), ("/empty", "/empty")]:
+                                 ("/head-missing", "/final?x=1&y=2"), ("/empty", "/empty"),
+                                 ("/large", "/large"), ("/large-short", "/large")]:
                 with self.subTest(start=start):
                     result = self.run_script("expand-url/expand-url.sh", base + start)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -134,7 +153,7 @@ fi''')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, base + "/no-head\n")
             self.assertEqual(requests[-1], ("GET", "/no-head", None))
-            for path in ["/404", "/500", "/large"]:
+            for path in ["/404", "/500"]:
                 with self.subTest(path=path):
                     self.output.write_text("Original clipboard")
                     result = self.run_script("expand-url/expand-url.sh", base + path)
@@ -151,6 +170,12 @@ fi''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.output.read_text(),
                          "- parent item\n  - child item\n    1. nested item\n- sibling")
+
+    def test_unwrap_preserves_nonbreaking_list_indentation(self):
+        self.clipboard("- parent\n\u00a0\u00a0- child")
+        result = self.run_script("trimmy/trimmy.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output.read_text(), "- parent\n\u00a0\u00a0- child")
 
     def test_trimmy_read_failure_does_not_write(self):
         self.clipboard("partial", read_status=1)

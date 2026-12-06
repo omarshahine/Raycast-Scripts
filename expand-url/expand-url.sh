@@ -15,7 +15,15 @@
 # @raycast.authorURL https://omar.shahine.com
 
 # Resolve every hop with GET, bounding downloads and redirect loops.
-if ! url=$(curl --globoff --fail --location --max-time 5 --max-filesize 1048576 --max-redirs 10 --silent --show-error --output /dev/null --write-out '%{url_effective}' -- "$1"); then
+response=$(curl --globoff --fail --location --max-time 5 --max-filesize 1048576 --max-redirs 10 --silent --show-error --output /dev/null --write-out '%{http_code}\n%{url_effective}' -- "$1")
+status=$?
+http_status=${response%%$'\n'*}
+url=${response#*$'\n'}
+# Size-limited 2xx bodies still establish the destination URL. Other failures do not.
+if [ "$status" -eq 63 ] && [[ "$http_status" == 2[0-9][0-9] ]]; then
+    status=0
+fi
+if [ "$status" -ne 0 ]; then
     printf 'Failed to expand URL\n' >&2
     exit 1
 fi

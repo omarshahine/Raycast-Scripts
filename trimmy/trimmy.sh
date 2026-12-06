@@ -172,7 +172,7 @@ def unwrap_lines(s: str) -> str:
     for line in out:
         # Preserve the relative indentation left by deindent for list/header lines.
         indent = re.match(r"^[ \t]*", line).group(0) if is_list_or_header(line) else ""
-        cleaned.append(indent + re.sub(r"[ \t]+", " ", line.lstrip()).rstrip())
+        cleaned.append(indent + re.sub(r"[ \t]+", " ", line.lstrip(" \t")).rstrip())
     result = "\n".join(cleaned)
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result.strip("\n")
