@@ -6,7 +6,7 @@
 
 // Optional parameters:
 // @raycast.icon 📋
-// @raycast.description Pastes clipboard content as plain text by stripping formatting
+// @raycast.description Replaces the clipboard contents with plain text before pasting
 
 // Documentation:
 // @raycast.author Omar Shahine
