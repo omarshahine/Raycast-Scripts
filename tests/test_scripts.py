@@ -1,4 +1,6 @@
+import json
 import os
+import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
@@ -9,6 +11,47 @@ from urllib.parse import quote
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which("osascript"), "AppleScript requires macOS")
+class FinderSelectionTest(unittest.TestCase):
+    def run_applescript(self, selection_command):
+        script = (ROOT / "finder-selection/finder-selection.sh").read_text()
+        applescript = script.split("<<'APPLESCRIPT'\n", 1)[1].rsplit("\nAPPLESCRIPT", 1)[0]
+        finder_query = 'tell application "Finder" to set selectedItems to selection as alias list'
+        self.assertEqual(applescript.count(finder_query), 1)
+        applescript = applescript.replace(finder_query, selection_command)
+        return subprocess.run(["osascript"], input=applescript, text=True,
+                              capture_output=True, timeout=10)
+
+    def test_empty_selection(self):
+        result = self.run_applescript("set selectedItems to {}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No items selected in Finder.\n")
+
+    def test_selected_files_and_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            folder = root / "Café's drafts"
+            folder.mkdir()
+            files = [root / "First report.txt", folder / "Résumé's notes.txt"]
+            for path in files:
+                path.touch()
+            aliases = ", ".join(
+                f"(POSIX file {json.dumps(str(path), ensure_ascii=False)} as alias)"
+                for path in [*files, folder]
+            )
+            result = self.run_applescript("set selectedItems to {" + aliases + "}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f"{files[0]}\n{files[1]}\n{folder}/\n")
+
+    def test_finder_access_errors(self):
+        for code in (-1712, -1743):
+            with self.subTest(code=code):
+                result = self.run_applescript(f'error "Finder query failed" number {code}')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Allow Raycast to control Finder in System Settings > "
+                              "Privacy & Security > Automation.", result.stderr)
 
 
 class ScriptsTest(unittest.TestCase):

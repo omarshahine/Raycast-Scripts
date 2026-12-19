@@ -6,7 +6,7 @@
 # @raycast.mode fullOutput
 
 # Optional parameters:
-# @raycast.icon 🤖
+# @raycast.icon 📂
 # @raycast.description Prints the POSIX paths of the selected Finder items
 
 # Documentation:
@@ -14,7 +14,16 @@
 # @raycast.authorURL https://omar.shahine.com
 
 osascript <<'APPLESCRIPT'
-tell application "Finder" to set selectedItems to selection as alias list
+try
+    with timeout of 5 seconds
+        tell application "Finder" to set selectedItems to selection as alias list
+    end timeout
+on error errorMessage number errorNumber
+    if errorNumber is -1712 or errorNumber is -1743 then
+        error "Could not read the Finder selection. Allow Raycast to control Finder in System Settings > Privacy & Security > Automation."
+    end if
+    error errorMessage number errorNumber
+end try
 
 if selectedItems is {} then return "No items selected in Finder."
 
