@@ -4,6 +4,7 @@ import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -16,13 +17,25 @@ ROOT = Path(__file__).resolve().parents[1]
 @unittest.skipUnless(shutil.which("osascript"), "AppleScript requires macOS")
 class FinderSelectionTest(unittest.TestCase):
     def run_applescript(self, selection_command):
-        script = (ROOT / "finder-selection/finder-selection.sh").read_text()
-        applescript = script.split("<<'APPLESCRIPT'\n", 1)[1].rsplit("\nAPPLESCRIPT", 1)[0]
         finder_query = 'tell application "Finder" to set selectedItems to selection as alias list'
-        self.assertEqual(applescript.count(finder_query), 1)
-        applescript = applescript.replace(finder_query, selection_command)
-        return subprocess.run(["osascript"], input=applescript, text=True,
-                              capture_output=True, timeout=10)
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp) / "osascript"
+            fake.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "source = sys.stdin.read()\n"
+                f"query = {finder_query!r}\n"
+                "assert source.count(query) == 1\n"
+                f"source = source.replace(query, {selection_command!r})\n"
+                f"sys.exit(subprocess.run([{shutil.which('osascript')!r}], "
+                "input=source, text=True).returncode)\n"
+            )
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}")
+            return subprocess.run(
+                ["/bin/bash", str(ROOT / "finder-selection/finder-selection.sh")],
+                env=env, text=True, capture_output=True, timeout=10,
+            )
 
     def test_empty_selection(self):
         result = self.run_applescript("set selectedItems to {}")
@@ -45,13 +58,37 @@ class FinderSelectionTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, f"{files[0]}\n{files[1]}\n{folder}/\n")
 
-    def test_finder_access_errors(self):
-        for code in (-1712, -1743):
-            with self.subTest(code=code):
-                result = self.run_applescript(f'error "Finder query failed" number {code}')
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("Allow Raycast to control Finder in System Settings > "
-                              "Privacy & Security > Automation.", result.stderr)
+    def test_filename_with_linefeed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            path = root / 'First\\draft\n"final".txt'
+            path.touch()
+            parts = [json.dumps(part, ensure_ascii=False) for part in str(path).split("\n")]
+            expression = " & linefeed & ".join(parts)
+            result = self.run_applescript(
+                f"set selectedItems to {{(POSIX file ({expression}) as alias)}}"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, json.dumps(str(path), ensure_ascii=False) + "\n")
+
+    def test_finder_timeout(self):
+        result = self.run_applescript('error "Finder query failed" number -1712')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Automation permission prompt", result.stderr)
+        self.assertIn("Finder is busy", result.stderr)
+        self.assertIn("try again", result.stderr)
+
+    def test_finder_permission_denied(self):
+        result = self.run_applescript('error "Finder query failed" number -1743')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Allow Raycast to control Finder in System Settings > "
+                      "Privacy & Security > Automation.", result.stderr)
+
+    def test_finder_unexpected_error_has_no_osascript_wrapper(self):
+        result = self.run_applescript('error "Finder query failed" number -42')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Finder query failed (-42)\n")
 
 
 class ScriptsTest(unittest.TestCase):
